@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#9b2182">
+<title>Bonafide Portal</title>
+<link rel="icon" href="logo.jpg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <img src="logo.jpg" alt="Park Group of Institutions">
+  <button class="icon" id="lo" hidden aria-label="Log out"></button>
+</header>
+<main class="wrap" id="main"></main>
+<nav class="nav" id="nav" hidden aria-label="Sections">
+  <button id="t-new" data-tab="new"></button>
+  <button id="t-mine" data-tab="mine"></button>
+</nav>
+<div class="toast" id="toast" hidden role="status"></div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+<script>
+let tok = ss.get('bf_tok'), user = null, tab = 'new', yr = '', doneRef = '', poll = null;
+try { user = JSON.parse(ss.get('bf_user') || 'null'); } catch (e) {}
+if (!user) tok = null;
+
+$('lo').innerHTML = ICON.out;
+$('t-new').innerHTML = ICON.plus + '<span>New request</span>';
+$('t-mine').innerHTML = ICON.list + '<span>My requests</span><span class="dot" id="badge" hidden></span>';
+$('lo').onclick = () => logout();
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; if (tab === 'new') doneRef = ''; show(); });
+
+function expired(e) {
+  if (/Session expired/i.test(e.message || '')) { logout(true); return true; }
+  return false;
+}
+async function logout(silent) {
+  const t = tok; tok = null; user = null; ss.del('bf_tok'); ss.del('bf_user'); clearInterval(poll);
+  if (t) api('logout', { token: t }).catch(() => {});
+  show(); if (silent) toast('Session ended. Please log in again.');
+}
+
+function show() {
+  const on = !!tok;
+  $('nav').hidden = !on; $('lo').hidden = !on;
+  document.body.classList.toggle('nonav', !on);
+  document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
+  if (!on) return loginView();
+  if (!poll) poll = setInterval(() => refreshMine(true), 45000);
+  if (tab === 'new') newView(); else mineView();
+  refreshMine(true);
+  window.scrollTo(0, 0);
+}
+
+/* ---------- login ---------- */
+function loginView() {
+  $('main').innerHTML = `<div class="stack">
+    <div class="pagehead"><h1>Bonafide certificates</h1><p>${E(BF.COLLEGE)}</p></div>
+    <form class="card hero" id="lf" novalidate>
+      <p class="sec">Class tutor login</p>
+      <div class="field"><label for="uid">ID</label><input class="in" id="uid" autocomplete="username" autocapitalize="none" autocorrect="off"></div>
+      <div class="field"><label for="pw">Password</label><input class="in" id="pw" type="password" autocomplete="current-password"></div>
+      <div class="err" id="le" role="alert" hidden style="margin-top:14px"></div>
+      <button class="btn" id="lb" type="submit" style="margin-top:18px">Log in</button>
+    </form></div>`;
+  $('lf').onsubmit = async e => {
+    e.preventDefault();
+    const b = $('lb'), er = $('le'); er.hidden = true; b.disabled = true; b.textContent = 'Logging in...';
+    try {
+      const r = await api('login', { id: $('uid').value, pw: $('pw').value });
+      tok = r.token; user = r.user; ss.set('bf_tok', tok); ss.set('bf_user', JSON.stringify(user)); tab = 'new'; show();
+    } catch (x) { er.textContent = x.message; er.hidden = false; b.disabled = false; b.textContent = 'Log in'; }
+  };
+}
+
+/* ---------- new request ---------- */
+function chip(name, v) {
+  return `<label class="chip"><input type="checkbox" name="${name}" value="${E(v)}"><span class="box">${ICON.check}</span>${E(v)}</label>`;
+}
+function newView() {
+  if (doneRef) {
+    $('main').innerHTML = `<div class="card hero done-view"><div class="bigcheck">${ICON.check}</div>
+      <h1>Sent to the director</h1><p>Reference <b>${E(doneRef)}</b>. You will see the decision under My requests.</p>
+      <button class="btn" id="again">New request</button><button class="btn alt" id="goMine">View my requests</button></div>`;
+    $('again').onclick = () => { doneRef = ''; yr = ''; newView(); };
+    $('goMine').onclick = () => { tab = 'mine'; show(); };
+    return;
+  }
+  const opt = a => a.map(x => `<option>${E(x)}</option>`).join('');
+  $('main').innerHTML = `<form class="stack" id="f" novalidate>
+    <div class="pagehead"><h1>New bonafide request</h1><p>The director receives these details by email.</p></div>
+    <section class="card"><p class="sec">Student</p>
+      <div class="field"><label for="name">Student name</label><input class="in" id="name" autocomplete="off" autocapitalize="words"></div>
+      <div class="field"><span class="lbl">Year</span><div class="seg" id="seg">${BF.YEARS.map(y => `<button type="button" data-y="${E(y)}" aria-pressed="false">${E(y)}</button>`).join('')}</div></div>
+      <div class="field"><label for="dept">Department</label><select class="in" id="dept"><option value="">Select department</option>${opt(BF.DEPARTMENTS)}</select></div>
+      <div class="field"><span class="lbl">Gender (tick one)</span><div class="chips">${chip('g', 'Male')}${chip('g', 'Female')}</div></div>
+    </section>
+    <section class="card"><p class="sec">Certificate details</p>
+      <div class="field"><label for="father">Father's name (as per scholarship records)</label><input class="in" id="father" autocomplete="off" autocapitalize="words"></div>
+      <div class="field"><span class="lbl">Residence (tick one)</span><div class="chips">${chip('h', 'Hostel')}${chip('h', 'Day scholar')}</div></div>
+      <div class="field"><label for="acad">Academic year</label><select class="in" id="acad">${opt(BF.ACADEMIC_YEARS)}</select></div>
+      <div class="field"><label for="purpose">Purpose of certificate</label><input class="in" id="purpose" autocomplete="off" placeholder="e.g. Bank account, passport"></div>
+      <label class="sw" style="margin-top:8px"><span>Applying for a scholarship</span><input type="checkbox" id="schol"><span class="track"></span></label>
+      <div class="field" id="sw" hidden><label for="scholName">Scholarship name</label><input class="in" id="scholName" autocomplete="off" placeholder="e.g. First Graduate, Post-matric"></div>
+    </section>
+    <section class="card"><p class="sec">Requested by</p>
+      <div class="field"><label for="tn">Your name (class tutor)</label><input class="in" id="tn" autocomplete="name" autocapitalize="words" value="${E(ls.get('bf_name', ''))}"></div>
+      <div class="err" id="err" role="alert" hidden style="margin-top:14px"></div>
+      <button class="btn" id="go" type="submit" style="margin-top:18px">Send to director</button>
+    </section></form>`;
+  if (yr) document.querySelectorAll('#seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.y === yr));
+  document.querySelectorAll('#seg button').forEach(b => b.onclick = () => {
+    yr = b.dataset.y; document.querySelectorAll('#seg button').forEach(o => o.setAttribute('aria-pressed', o === b));
+  });
+  document.querySelectorAll('.chip input').forEach(c => c.onchange = () => {
+    if (c.checked) document.querySelectorAll(`input[name=${c.name}]`).forEach(o => { if (o !== c) o.checked = false; });
+    document.querySelectorAll(`input[name=${c.name}]`).forEach(o => o.closest('.chip').classList.toggle('on', o.checked));
+  });
+  $('schol').onchange = () => { $('sw').hidden = !$('schol').checked; };
+  $('f').onsubmit = submit;
+}
+async function submit(e) {
+  e.preventDefault();
+  const g = document.querySelector('input[name=g]:checked'), h = document.querySelector('input[name=h]:checked');
+  const d = { tutorName: $('tn').value.trim(), name: $('name').value.trim(), year: yr, dept: $('dept').value, gender: g && g.value, resi: h && h.value,
+    father: $('father').value.trim(), acad: $('acad').value, purpose: $('purpose').value.trim(),
+    schol: $('schol').checked ? 'Yes' : 'No', scholName: $('scholName').value.trim() };
+  const labels = { name: 'student name', year: 'year', dept: 'department', gender: 'gender', resi: 'hostel or day scholar', father: "father's name", purpose: 'purpose', tutorName: 'your name' };
+  const miss = Object.keys(labels).filter(k => !d[k]).map(k => labels[k]);
+  if (d.schol === 'Yes' && !d.scholName) miss.push('scholarship name');
+  const er = $('err'), b = $('go');
+  if (miss.length) { er.textContent = 'Please fill: ' + miss.join(', ') + '.'; er.hidden = false; er.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
+  er.hidden = true; b.disabled = true; b.textContent = 'Sending...';
+  try {
+    const r = await api('submit', { token: tok, d: d });
+    ls.set('bf_name', d.tutorName); doneRef = r.id; yr = ''; newView(); window.scrollTo(0, 0); refreshMine(true);
+  } catch (x) {
+    if (expired(x)) return;
+    er.textContent = x.message; er.hidden = false; b.disabled = false; b.textContent = 'Send to director';
+  }
+}
+
+/* ---------- my requests ---------- */
+let list = [], fresh = new Set();
+const sig = r => r.status + '|' + (r.issued || '');
+const unread = r => r.status !== 'Pending' && (ls.get('bf_seen', {})[r.id] !== sig(r));
+function markSeen() { const s = ls.get('bf_seen', {}); list.forEach(r => { s[r.id] = sig(r); }); ls.set('bf_seen', s); }
+function badge() {
+  const n = list.filter(unread).length, el = $('badge'); if (!el) return;
+  el.hidden = !n || tab === 'mine'; el.textContent = n;
+}
+async function refreshMine(silent) {
+  const name = ls.get('bf_name', ''); if (!tok || !name) { list = []; badge(); return; }
+  try { list = await api('mine', { token: tok, name: name }); }
+  catch (x) { if (!expired(x) && !silent) toast(x.message); return; }
+  if (tab === 'mine' && $('mineList')) renderMine(); else badge();
+}
+function card(r) {
+  const iss = !!r.issued;
+  const dir = r.status === 'Pending' ? 'cur' : r.status === 'Denied' ? 'bad' : 'done';
+  const off = r.status === 'Approved' ? (iss ? 'done' : 'cur') : '';
+  const pill = iss ? ['Issued', 'Certificate issued'] : r.status === 'Pending' ? ['Pending', 'With director'] : r.status === 'Approved' ? ['Approved', 'Approved'] : ['Denied', 'Denied'];
+  const msg = iss ? `<p class="note ok">Certificate issued on ${E(r.issued)}.</p>`
+    : r.status === 'Pending' ? `<p class="note">Waiting for the director's decision.</p>`
+    : r.status === 'Approved' ? `<p class="note">Approved by the director. The office is preparing the certificate.</p>`
+    : `<p class="note bad">Denied. Reason: ${E(r.reason || 'not given')}</p>`;
+  const tick = '<i>' + ICON.check + '</i>';
+  return `<article class="card req"><div class="head"><div><h2>${E(r.name)}${fresh.has(r.id) ? '<span class="newtag">NEW</span>' : ''}</h2>
+    <div class="meta">${E(r.id)} · ${E(r.year)} year · ${E(r.dept)}</div></div><span class="pill ${pill[0]}">${pill[1]}</span></div>
+    <div class="meta">${E(r.purpose)} · ${E(r.created)}</div>
+    <div class="tl"><div class="st done">${tick}Sent</div><div class="st ${dir}">${dir === 'done' ? tick : '<i></i>'}Director</div><div class="st ${off}">${off === 'done' ? tick : '<i></i>'}Office</div></div>
+    ${msg}</article>`;
+}
+function renderMine() {
+  list.filter(unread).forEach(r => fresh.add(r.id));
+  $('mineList').innerHTML = list.length ? list.map(card).join('') : '<div class="empty">No requests found for this name yet.</div>';
+  markSeen(); setTimeout(badge, 0);
+}
+function mineView() {
+  fresh = new Set();
+  $('main').innerHTML = `<div class="stack"><div class="pagehead"><h1>My requests</h1><p>Decisions from the director and the office show here.</p></div>
+    <div class="card"><div class="field"><label for="me">Your name (as typed in the form)</label>
+      <div class="row"><input class="in" id="me" autocomplete="name" value="${E(ls.get('bf_name', ''))}"><button class="btn small" id="rf" type="button">Refresh</button></div></div></div>
+    <div class="stack" id="mineList"><div class="empty">Loading...</div></div></div>`;
+  const go = async () => { ls.set('bf_name', $('me').value.trim()); $('rf').disabled = true; await refreshMine(false); if ($('rf')) $('rf').disabled = false; };
+  $('rf').onclick = go; $('me').onchange = go;
+  if (!ls.get('bf_name', '')) { $('mineList').innerHTML = '<div class="empty">Type your name above to see your requests.</div>'; return; }
+  refreshMine(false).then(() => { if ($('mineList') && tab === 'mine') renderMine(); });
+}
+show();
+</script>
+</body>
+</html>
