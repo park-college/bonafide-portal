@@ -14,11 +14,12 @@ window.BF = {
     'Cyber Security',
     'Electrical and Electronics Engineering',
     'Electronics and Communication Engineering',
-    'Food Technology',
+    'Fashion Technology',
     'Geoinformatics',
     'Information Technology',
     'Mechanical Engineering',
     'Mechatronics Engineering',
+    'Medical Electronics',
     'Robotics and Automation Engineering'
   ]
 };
